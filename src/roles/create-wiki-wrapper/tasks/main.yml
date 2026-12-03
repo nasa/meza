@@ -52,14 +52,16 @@
 
 # Create symlink to core for short urls (from mediawiki role)
 # This is needed for new wikis created individually (not during full deploy)
+# Do not set owner/group here: the file module follows the link by default,
+# so they would be applied to MediaWiki core itself (m_mediawiki_install_path).
+# If core is owned by apache, git (run as meza-ansible) refuses the repo
+# ("dubious ownership") on the next deploy.
 - name: Create symlink to core, to enable short urls
   ansible.builtin.file:
     src: "{{ m_mediawiki_install_path }}"
     dest: "{{ m_web_dir }}/{{ wiki_id }}"
     state: link
     force: true
-    owner: "{{ user_apache }}"
-    group: "{{ group_apache }}"
 
 # Wikis are totally built at this point, but search needs rebuilding?
 # Pretty sure this is taken care of in the MedidaWiki role.

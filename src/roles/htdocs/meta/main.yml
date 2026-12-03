@@ -1,0 +1,38 @@
+---
+galaxy_info:
+  role_name: htdocs
+  author: Greg Rundlett
+  description: |
+    Manages web-accessible content in Apache document root (/opt/htdocs/).
+
+    This role generates core web server files (.htaccess, index.php, robots.txt) from templates. Runs on
+    app servers during every deployment.
+
+    Key responsibilities:
+    - Removal of retired web interfaces (BackupDownload, ServerPerformance)
+    - Web server configuration files (htaccess, robots.txt)
+    - Landing page (index.php)
+
+  company: Greg Rundlett
+  license: GPLv3
+  min_ansible_version: "2.9"
+
+  platforms:
+    - name: EL
+      versions:
+        - "8"
+        - "9"
+    - name: Debian
+      versions:
+        - bookworm
+
+  galaxy_tags:
+    - apache
+    - web
+
+dependencies:
+  - role: set-vars
+    when: not vars_set | default(false)
+
+# Configuration variables
+# m_web_dir: /opt/htdocs           # Apache DocumentRoot path

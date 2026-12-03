@@ -46,7 +46,7 @@
       - php-intl
       - php-opcache
       - php-soap
-      - php-sodium #  required for phpSimpleSAML
+      - php-sodium
       - php-mbstring
       - php-ldap
       - php-fpm
@@ -58,7 +58,7 @@
     name: libmemcached-devel
     enablerepo: devel
 
-# PHP memcached extension needed for SAML auth
+# PHP memcached extension (MediaWiki object cache)
 - name: Ensure PEAR channel up-to-date
   shell: pear channel-update pecl.php.net
 
@@ -66,6 +66,7 @@
   shell: php -m | grep -i memcached
   register: memcached_pecl_installed
   changed_when: false
+  check_mode: false
   failed_when: false
 
 # --configureoptions parameter is not supported in our version of pecl.

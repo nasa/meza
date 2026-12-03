@@ -1,44 +1,67 @@
 ---
 
-# Take ServerPerformance from controller, put in app server htdocs
-- name: Ensure ServerPerformance configured
-  synchronize:
-    src: "files/ServerPerformance/"
-    dest: "{{ m_htdocs }}/ServerPerformance"
-    recursive: true
-    delete: true
-    rsync_opts:
-      - "--no-motd"
-      - "--exclude=.git"
+# ============================================================================
+# Role: htdocs
+# ============================================================================
+# Purpose:
+#   Manages web-accessible content in Apache DocumentRoot (/opt/htdocs/)
+#
+# Runs On:
+#   App servers (not localhost) during every deployment
+#
+# Key Responsibilities:
+#   - Remove retired web interfaces (BackupDownload, ServerPerformance)
+#   - Generate web server files (.htaccess, index.php, robots.txt)
+#
+# File Distribution:
+#   - templates/*.j2 → /opt/htdocs/*.{php,html,txt,htaccess} (templated)
+#
+# Compare with configure-wiki:
+#   - htdocs: Runtime web content on app servers
+#   - configure-wiki: Creates configuration scaffolding on create-wiki (localhost)
+# ============================================================================
 
-- name: Ensure BackupDownload configured
-  synchronize:
-    src: "files/BackupDownload/"
-    dest: "{{ m_htdocs }}/BackupDownload"
-    recursive: true
-    delete: true
-    rsync_opts:
-      - "--no-motd"
-      - "--exclude=.git"
-  when: allow_backup_downloads
-
-# In case people change their mind and don't want to offer backup downloads,
-# remove files
-- name: Ensure BackupDownload NOT configured
-  file:
-    path: "{{ m_htdocs }}/BackupDownload"
+# The ServerPerformance dashboard has been retired (use NetData via
+# m_install_netdata instead). Remove it from servers that had it deployed.
+- name: Ensure retired ServerPerformance dashboard is removed
+  ansible.builtin.file:
+    path: "{{ m_web_dir }}/ServerPerformance"
     state: absent
-  when: not allow_backup_downloads
 
+# The BackupDownload interface has been retired. Remove it from servers that
+# had it enabled.
+- name: Ensure retired BackupDownload interface is removed
+  ansible.builtin.file:
+    path: "{{ m_web_dir }}/BackupDownload"
+    state: absent
+
+# Sync project-wide logo assets to htdocs for wiki branding
+# All branding assets in web root for simplicity
+- name: Ensure project-wide branding assets in web root
+  ansible.builtin.copy:
+    src: "{{ m_app_dir }}/src/roles/configure-wiki/files/{{ item }}"
+    dest: "{{ m_web_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  with_items:
+    - "apple-touch-icon.png"
+    - "favicon.ico"
+    - "meza-icon-50.svg"
+    - "meza-logo-135.png"
+    - "meza-logo-1.5x.png"
+    - "meza-logo-2x.png"
+
+# @TODO: change explicit owner/group to variables and mode to m_htdocs_mode
 - name: Ensure files configured
-  template:
+  ansible.builtin.template:
     src: "{{ item }}.j2"
-    dest: "{{ m_htdocs }}/{{ item }}"
+    dest: "{{ m_web_dir }}/{{ item }}"
     owner: root
     group: root
     mode: '0755'
   with_items:
     - ".htaccess"
     - "index.php"
-    - "office.html"
+    - "meza-landing-page.php"
     - "robots.txt"

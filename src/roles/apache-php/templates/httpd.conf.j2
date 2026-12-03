@@ -142,8 +142,8 @@ ServerName https://{{ wiki_app_fqdn }}
 # documents. By default, all requests are taken from this directory, but
 # symbolic links and aliases may be used to point to other locations.
 #
-# DocumentRoot "{{ m_htdocs }}"
-# <Directory "{{ m_htdocs }}">
+# DocumentRoot "{{ m_web_dir }}"
+# <Directory "{{ m_web_dir }}">
 #	 #
 #	 # Possible values for the Options directive are "None", "All",
 #	 # or any combination of:
@@ -426,7 +426,7 @@ SSLRandomSeed connect builtin
 Listen 8080
 <VirtualHost *:8080>
 
-	<Directory {{ m_htdocs }}>
+	<Directory {{ m_web_dir }}>
 
 		#
 		AllowOverride All
@@ -441,24 +441,11 @@ Listen 8080
 		Options All -Indexes
 	</Directory>
 
-	DocumentRoot {{ m_htdocs }}
-	# WAS: ServerName https://{{ wiki_app_fqdn }}
-	#      This server name causes issues with SAML setups, ref #794
+	DocumentRoot {{ m_web_dir }}
 	ServerName MezaMainEntrypoint
 
 	# Required by VE/Parsoid to allow slashes in page names
 	AllowEncodedSlashes NoDecode
-
-	{% if saml_secret is defined -%}
-	# Use SimpleSamlPhp to handle authentication
-	# The environment variable is optional since we use the default config dir
-	# SetEnv SIMPLESAMLPHP_CONFIG_DIR /opt/simplesamlphp/config
-
-	Alias /simplesaml {{ m_simplesamlphp_path }}/public
-	<Directory {{ m_simplesamlphp_path }}/public>
-		Require all granted
-	</Directory>
-	{%- endif %}
 
 	{% if m_setup_php_profiling -%}
 	# Prepends file all files to initiate profiling
@@ -480,25 +467,6 @@ Listen 8082
         CustomLog /var/log/httpd/nonwiki-access.log combined
         ErrorLog  /var/log/httpd/nonwiki-error.log
 </VirtualHost>
-
-{% if m_setup_php_profiling -%}
-# Enable profiling for PHP
-Listen 8089
-<VirtualHost *:8089>
-
-	<Directory {{ m_profiling_xhgui_directory }}/webroot>
-		Options Indexes MultiViews FollowSymLinks
-		AllowOverride All
-		Require all granted
-	</Directory>
-
-	DocumentRoot {{ m_profiling_xhgui_directory }}/webroot
-
-	# HAProxy listening on 8088 for this
-	ServerName http://{{ wiki_app_fqdn }}:8088
-
-</VirtualHost>
-{% endif %}
 
 # Use port 8090 to access mod_status. Not accessible outside firewall.
 # Accessible via [[Special:Serverstatus]]
@@ -536,7 +504,7 @@ Listen 8090
 # Don't allow access to images directories. Will allow access via img_auth.php
 # FIXME #805: No images are here anymore anyway. We actually have no method of NOT
 #             using img_auth.php now. Remove me.
-<DirectoryMatch "^{{ m_htdocs }}/wikis/(.+)/images">
+<DirectoryMatch "^{{ m_web_dir }}/wikis/(.+)/images">
 	Order Allow,Deny
 	Deny From All
 </DirectoryMatch>

@@ -27,7 +27,7 @@
 #
 - name: Ensure user meza-ansible .ssh dir configured
   file:
-    path: "{{ m_home }}/meza-ansible/.ssh"
+    path: "{{ m_conf_users_dir }}/meza-ansible/.ssh"
     owner: meza-ansible
     group: "{{ group_wheel }}"
     mode: '0700'
@@ -36,8 +36,8 @@
 - name: Copy meza-ansible keys to app servers
   become: true
   copy:
-    src: "{{ m_home }}/meza-ansible/.ssh/{{ item.name }}"
-    dest: "{{ m_home }}/meza-ansible/.ssh/{{ item.name }}"
+    src: "{{ m_conf_users_dir }}/meza-ansible/.ssh/{{ item.name }}"
+    dest: "{{ m_conf_users_dir }}/meza-ansible/.ssh/{{ item.name }}"
     owner: meza-ansible
     group: "{{ group_wheel }}"
     mode: "{{ item.mode }}"
@@ -50,8 +50,8 @@
 - name: Copy meza-ansible known_hosts to app_servers
   become: true
   copy:
-    src: "{{ m_home }}/meza-ansible/.ssh/{{ item.name }}"
-    dest: "{{ m_home }}/meza-ansible/.ssh/{{ item.name }}"
+    src: "{{ m_conf_users_dir }}/meza-ansible/.ssh/{{ item.name }}"
+    dest: "{{ m_conf_users_dir }}/meza-ansible/.ssh/{{ item.name }}"
     owner: meza-ansible
     group: "{{ group_wheel }}"
     mode: "{{ item.mode }}"
@@ -63,34 +63,15 @@
 #
 # MEDIAWIKI CORE
 #
-- name: Ensure MediaWiki core ignores submodules
-  blockinfile:
-    path: "{{ m_mediawiki }}/.git/config"
-    block: |
-      [diff]
-          ignoreSubmodules = all
-  failed_when: false
-  tags:
-    - mediawiki-core
-- name: Ensure MediaWiki core owned by meza-ansible
-  file:
-    path: "{{ m_mediawiki }}"
-    mode: "{{ m_htdocs_mode }}"
-    owner: "{{ m_htdocs_owner }}"
-    group: "{{ group_apache }}"
-    state: directory
-    recurse: true
-  tags:
-    - mediawiki-core
 - name: Ensure proper MediaWiki git version installed
   become: true
   become_user: "meza-ansible"
   # Ref #1149 for TMPDIR environment var
   environment:
-    TMPDIR: "{{ m_tmp }}"
+    TMPDIR: "{{ m_data_tmp_dir }}"
   git:
     repo: https://github.com/wikimedia/mediawiki.git
-    dest: "{{ m_mediawiki }}"
+    dest: "{{ m_mediawiki_install_path }}"
     force: "{{ overwrite_local_changes }}"
     version: "{{ mediawiki_version }}"
     single_branch: true
@@ -98,19 +79,15 @@
     refspec: "{{ item.refspec | default('') }}"
     track_submodules: false
     recursive: false
-    umask: "0002"
-
-  # this sucks to have to do this but I'm repeatedly getting submodule errors
-  # so it's this or stop using git (which would also mean changing how
-  # extensions/skins/vendor is stored so it didn't wipe them out each time)
-  failed_when: false
+    umask: "{{ m_umask }}"
 
   tags:
     - latest
     - mediawiki-core
+
 - name: Ensure MediaWiki core ignores submodules
   blockinfile:
-    path: "{{ m_mediawiki }}/.git/config"
+    path: "{{ m_mediawiki_install_path }}/.git/config"
     block: |
       [diff]
           ignoreSubmodules = all
@@ -123,22 +100,41 @@
 
 - name: Set variable holding list of core skins
   include_vars:
-    file: "{{ m_config_core }}/MezaCoreSkins.yml"
+    file: "{{ m_config_dir }}/MezaCoreSkins.yml"
     name: meza_core_skins
   tags:
     - skins
 
 - name: Set variable holding list of local skins
   include_vars:
-    file: "{{ m_local_public }}/MezaLocalSkins.yml"
+    file: "{{ m_conf_public_dir }}/MezaLocalSkins.yml"
     name: meza_local_skins
   tags:
     - skins
 
 - name: Set variable holding list of core extensions
   include_vars:
-    file: "{{ m_config_core }}/MezaCoreExtensions.yml"
+    file: "{{ m_config_dir | default('/opt/meza/config') }}/MezaCoreExtensions.yml"
     name: meza_core_extensions
+  when: m_config_dir is defined or ansible_check_mode | default(false)
+  tags:
+    - always
+
+- name: Apply extension exclusions from m_excluded_extension_names
+  set_fact:
+    meza_core_extensions:
+      list: "{{ meza_core_extensions.list | rejectattr('name', 'in', m_excluded_extension_names | default([])) | list }}"
+  when: m_excluded_extension_names is defined and m_excluded_extension_names | length > 0
+  tags:
+    - always
+
+- name: Debug - Log excluded extensions
+  ansible.builtin.debug:
+    msg:
+      - "Excluding {{ m_excluded_extension_names | length }} extension(s) from MezaCoreExtensions.yml"
+      - "Excluded extensions: {{ m_excluded_extension_names | join(', ') }}"
+      - "Remaining core extensions count: {{ meza_core_extensions.list | length }}"
+  when: m_excluded_extension_names is defined and m_excluded_extension_names | length > 0
   tags:
     - always
 
@@ -147,14 +143,16 @@
   become_user: "meza-ansible"
   # Ref #1149 for TMPDIR environment var
   environment:
-    TMPDIR: "{{ m_tmp }}"
+    TMPDIR: "{{ m_data_tmp_dir }}"
+    GIT_TERMINAL_PROMPT: "0"
+    GCM_INTERACTIVE: "Never"
   git:
     repo: "{{ item.repo }}"
-    dest: "{{ m_mediawiki }}/extensions/{{ item.name }}"
+    dest: "{{ m_mediawiki_install_path }}/extensions/{{ item.name }}"
     force: "{{ overwrite_local_changes }}"
     version: "{{ item.version }}"
     refspec: "{{ item.refspec | default('') }}"
-    umask: "0002"
+    umask: "{{ m_umask }}"
   with_items: "{{ meza_core_extensions.list }}"
   when: meza_core_extensions.list[0] is defined and item.repo is defined
   tags:
@@ -165,18 +163,21 @@
 
 - name: Set variable holding list of local extensions
   include_vars:
-    file: "{{ m_local_public }}/MezaLocalExtensions.yml"
+    file: "{{ m_conf_public_dir | default('/opt/conf-meza/public') }}/MezaLocalExtensions.yml"
     name: meza_local_extensions
+  when: m_conf_public_dir is defined or ansible_check_mode | default(false)
   tags:
     - always
 
 - name: Ensure core meza skins installed (non-Composer)
   # Ref #1149 for TMPDIR environment var
   environment:
-    TMPDIR: "{{ m_tmp }}"
+    TMPDIR: "{{ m_data_tmp_dir }}"
+    GIT_TERMINAL_PROMPT: "0"
+    GCM_INTERACTIVE: "Never"
   git:
     repo: "{{ item.repo }}"
-    dest: "{{ m_mediawiki }}/skins/{{ item.name }}"
+    dest: "{{ m_mediawiki_install_path }}/skins/{{ item.name }}"
     force: "{{ overwrite_local_changes }}"
     version: "{{ item.version }}"
     refspec: "{{ item.refspec | default('') }}"
@@ -192,14 +193,16 @@
   become_user: "meza-ansible"
   # Ref #1149 for TMPDIR environment var
   environment:
-    TMPDIR: "{{ m_tmp }}"
+    TMPDIR: "{{ m_data_tmp_dir }}"
+    GIT_TERMINAL_PROMPT: "0"
+    GCM_INTERACTIVE: "Never"
   git:
     repo: "{{ item.repo }}"
-    dest: "{{ m_mediawiki }}/extensions/{{ item.name }}"
+    dest: "{{ m_mediawiki_install_path }}/extensions/{{ item.name }}"
     force: "{{ overwrite_local_changes }}"
     version: "{{ item.version }}"
     refspec: "{{ item.refspec | default('') }}"
-    umask: "0002"
+    umask: "{{ m_umask }}"
     key_file: "{{ item.key_file | default(None) }}"
   with_items: "{{ meza_local_extensions.list }}"
   when: meza_local_extensions.list[0] is defined and item.repo is defined
@@ -212,10 +215,12 @@
 - name: Ensure local meza skins installed (non-Composer)
   # Ref #1149 for TMPDIR environment var
   environment:
-    TMPDIR: "{{ m_tmp }}"
+    TMPDIR: "{{ m_data_tmp_dir }}"
+    GIT_TERMINAL_PROMPT: "0"
+    GCM_INTERACTIVE: "Never"
   git:
     repo: "{{ item.repo }}"
-    dest: "{{ m_mediawiki }}/skins/{{ item.name }}"
+    dest: "{{ m_mediawiki_install_path }}/skins/{{ item.name }}"
     force: "{{ overwrite_local_changes }}"
     version: "{{ item.version }}"
     refspec: "{{ item.refspec | default('') }}"
@@ -227,10 +232,11 @@
 
 # File holding extension loading and config for core and local extensions
 # as well as core and local skins
+# This is the primary shim to LocalSettings.php for loading extensions and skins
 - name: Ensure Extensions.php in place
   template:
     src: Extensions.php.j2
-    dest: "{{ m_deploy }}/Extensions.php"
+    dest: "{{ m_config_deploy_dir }}/Extensions.php"
     mode: "{{ m_htdocs_mode }}"
     owner: "{{ m_htdocs_owner }}"
     group: "{{ group_apache }}"
@@ -240,7 +246,7 @@
 - name: Ensure composer.local.json in place to load composer-based extensions
   template:
     src: composer.local.json.j2
-    dest: "{{ m_mediawiki }}/composer.local.json"
+    dest: "{{ m_mediawiki_install_path }}/composer.local.json"
     mode: "{{ m_htdocs_mode }}"
     owner: "{{ m_htdocs_owner }}"
     group: "{{ group_apache }}"
@@ -252,11 +258,23 @@
 - name: Run composer update on MediaWiki and composer local extensions
   become: true
   become_user: "meza-ansible"
-  composer:
-    command: update
-    working_dir: "{{ m_mediawiki }}"
-    no_dev: "{{ m_disable_composer_dev_dependencies| default(false, true) }}"
-    prefer_source: true
+  # Explicitly set umask 0002 for composer operations
+  # The Ansible composer module doesn't support umask parameter (unlike git module)
+  # Without this, composer inherits restrictive umask (often 0022) and creates files
+  # in vendor/ directory with permissions 0644/0755 instead of 0664/0775
+  # This causes permission issues when:
+  #   - Apache needs to write cache files
+  #   - meza-ansible needs to update composer dependencies
+  # Using shell with explicit umask ensures group-writable files (apache group)
+  environment:
+    TMPDIR: "{{ m_data_tmp_dir }}"
+  shell: |
+    umask {{ m_umask }}
+    composer update {{ '--no-dev' if m_disable_composer_dev_dependencies | default(false, true) else '' }} --prefer-source
+  args:
+    chdir: "{{ m_mediawiki_install_path }}"
+  register: composer_result
+  changed_when: "'Nothing to install, update or remove' not in composer_result.stdout"
   tags:
     - extensions
     - composer-extensions
@@ -270,7 +288,7 @@
   become: true
   become_user: "meza-ansible"
   shell: |
-    cd "{{ m_mediawiki }}/extensions/{{ item.name }}"
+    cd "{{ m_mediawiki_install_path }}/extensions/{{ item.name }}"
     git submodule update --init
   with_items: "{{ meza_core_extensions.list }}"
   when: meza_core_extensions.list[0] is defined and item.git_submodules is defined and item.git_submodules == True
@@ -283,7 +301,7 @@
   become: true
   become_user: "meza-ansible"
   shell: |
-    cd "{{ m_mediawiki }}/extensions/{{ item.name }}"
+    cd "{{ m_mediawiki_install_path }}/extensions/{{ item.name }}"
     git submodule update --init
   with_items: "{{ meza_local_extensions.list }}"
   when: meza_local_extensions.list[0] is defined and item.git_submodules is defined and item.git_submodules == True
@@ -295,7 +313,7 @@
 # Are there skins that have submodules?
 - name: Ensure Git submodule requirements met for core meza skins
   shell: |
-    cd "{{ m_mediawiki }}/skins/{{ item.name }}"
+    cd "{{ m_mediawiki_install_path }}/skins/{{ item.name }}"
     git submodule update --init
   with_items: "{{ meza_core_skins.list }}"
   when: meza_core_skins.list[0] is defined and item.git_submodules is defined and item.git_submodules == True
@@ -307,7 +325,7 @@
 
 - name: Ensure Git submodule requirements met for local meza skins
   shell: |
-    cd "{{ m_mediawiki }}/skins/{{ item.name }}"
+    cd "{{ m_mediawiki_install_path }}/skins/{{ item.name }}"
     git submodule update --init
   with_items: "{{ meza_local_skins.list }}"
   when: meza_local_skins.list[0] is defined and item.git_submodules is defined and item.git_submodules == True
@@ -319,136 +337,37 @@
     - latest
 
 #
+# VERIFY AND FIX PERMISSIONS
+#
+# Now that MediaWiki core, extensions, skins, and composer dependencies are all
+# installed, verify and fix all permissions. This includes both general MediaWiki
+# files and special cases (Widgets, cache, uploads).
+- name: Verify and fix all MediaWiki permissions and ownership
+  ansible.builtin.include_role:
+    name: verify-permissions
+  tags:
+    - mediawiki-core
+    - extensions
+    - verify
+    - permissions
+    - file-perms
+
+#
 # LocalSettings.php
 #
 
 - name: Ensure LocalSettings.php in place
   template:
     src: LocalSettings.php.j2
-    dest: "{{ m_mediawiki }}/LocalSettings.php"
+    dest: "{{ m_mediawiki_install_path }}/LocalSettings.php"
     mode: "{{ m_htdocs_mode }}"
     owner: "{{ m_htdocs_owner }}"
     group: "{{ group_apache }}"
 
-- name: Ensure MediaWiki still properly owned
-  file:
-    path: "{{ m_mediawiki }}"
-    mode: "{{ m_htdocs_mode }}"
-    owner: "{{ m_htdocs_owner }}"
-    group: "{{ group_apache }}"
-    state: directory
-    recurse: true
-  tags:
-    - mediawiki-core
-    - file-perms
-
-- name: Check if the compiled_templates directory exists
-  stat:
-    path: "{{ m_mediawiki }}/extensions/Widgets/compiled_templates/"
-  register: compiled_templates_folder
-
-- name: "Ensure compiled templates folder for widget extension is owned by apache"
-  file:
-    path: "{{ m_mediawiki }}/extensions/Widgets/compiled_templates/"
-    owner: "{{ user_apache }}"
-    group: "{{ group_apache }}"
-    mode: "u=rwX,g=rwX,o=rX"
-    state: directory
-    recurse: true
-    modification_time: preserve
-    access_time: preserve
-  when: compiled_templates_folder.stat.exists
-
-- name: Ensure all MediaWiki directories have proper group permissions
-  file:
-    path: "{{ item }}"
-    state: directory
-    group: "{{ group_apache }}"
-    mode: "g+rwX"
-    recurse: true
-  loop:
-    - "{{ m_mediawiki }}/cache"
-    - "{{ m_mediawiki }}/images"
-    - "{{ m_uploads_dir }}"
-  when: ansible_distribution_file_variety == 'RedHat'
-
-#
-# LANDING PAGE
-#
-
-- name: Ensure WikiBlender installed
-  # Ref #1149 for TMPDIR environment var
-  environment:
-    TMPDIR: "{{ m_tmp }}"
-  git:
-    # ToDo: migrate WikiBlender from ndc-rkevans to nasa
-    repo: https://github.com/ndc-rkevans/WikiBlender.git
-    dest: "{{ m_htdocs }}/WikiBlender"
-    version: "master"
-    umask: "0002"
-
-- name: Ensure BlenderSettings.php in place
-  template:
-    src: BlenderSettings.php.j2
-    dest: "{{ m_htdocs }}/WikiBlender/BlenderSettings.php"
-    mode: "{{ m_htdocs_mode }}"
-    owner: "{{ m_htdocs_owner }}"
-    group: "{{ group_apache }}"
-
-- name: Ensure WikiBlender properly owned
-  file:
-    path: "{{ m_htdocs }}/WikiBlender"
-    mode: "{{ m_htdocs_mode }}"
-    owner: "{{ m_htdocs_owner }}"
-    group: "{{ group_apache }}"
-    state: directory
-    recurse: true
-
-#
-# Authentication roles
-#
-- name: Include SAML role if SAML configured
-  include_role:
-    name: saml
-  when: saml_public is defined
-
-#
-# ENSURE DATA DIRECTORY STRUCTURE WITH PROPER PERMISSIONS
-#
-- name: Ensure data-meza directory structure with proper permissions
-  file:
-    path: "{{ item.path }}"
-    state: directory
-    owner: "{{ item.owner }}"
-    group: "{{ item.group }}"
-    mode: "{{ item.mode }}"
-  loop:
-    - {path: "{{ m_meza_data }}", owner: "meza-ansible", group: "{{ group_apache }}", mode: "2775"}
-    - {path: "{{ m_cache_directory }}", owner: "{{ user_apache }}", group: "{{ group_apache }}", mode: "2775"}
-    - {path: "{{ m_logs }}", owner: "{{ m_logs_owner }}", group: "{{ group_apache }}", mode: "2775"}
-    - {path: "{{ m_backups }}", owner: "meza-ansible", group: "{{ group_apache }}", mode: "2775"}
-
-#
-# Cache (at this time) for localization caching. Also can be used for caching
-# page contents, but this isn't as necessary for enterprise cases where
-# generally users are always logged in.
-#
-- name: Ensure localization cache root directory exists with proper permissions
-  file:
-    state: directory
-    path: "{{ m_cache_directory }}"
-    owner: "{{ m_cache_directory_owner }}"
-    group: "{{ group_apache }}"
-    mode: "2775"
-
-- name: Ensure meza-ansible can write to cache directory
-  file:
-    state: directory
-    path: "{{ m_cache_directory }}"
-    owner: "{{ m_cache_directory_owner }}"
-    group: "{{ group_apache }}"
-    mode: "2775"
-  when: m_cache_directory_owner != "meza-ansible"
+# NOTE: All MediaWiki permissions are now handled by the verify-permissions
+# role included after all MediaWiki components are installed (line ~320).
+# This includes general ownership/permissions plus edge cases like Widgets,
+# cache, images, and uploads directories.
 
 - name: "Ensure root uploads dir configured"
   file:
@@ -459,62 +378,20 @@
     group: "{{ group_apache }}"
 
 #
-# DEMO WIKI (if needed)
+# DEMO WIKI CONFIGURATION
 #
-# 1. Check if wikis exist
-# 2. Create Demo Wiki if they don't
-# 3. FIXME #820: create-wiki re-sync configs? Explicit re-sync not req'd?
-#
-- name: Check if any wikis exist
-  find:
-    paths: "{{ m_local_public }}/wikis"
-    file_type: directory
-  delegate_to: localhost
-  register: initial_wikis_dirs_check
-  run_once: true
-  when: docker_skip_tasks is not defined or not docker_skip_tasks
-
-- name: Add Demo Wiki to config if no wikis exist
-  include_role:
-    name: configure-wiki
-  vars:
-    wiki_id: demo
-    wiki_name: Demo Wiki
-  when:
-    - (docker_skip_tasks is not defined or not docker_skip_tasks)
-    - initial_wikis_dirs_check.files|length == 0
-
-- name: Re-sync configuration between controller and app servers if Demo just configured
-  include_role:
-    name: sync-configs
-  when:
-    - (docker_skip_tasks is not defined or not docker_skip_tasks)
-    - initial_wikis_dirs_check.files|length == 0
+# Note: Demo wiki creation has been moved to site.yml (runs before app server setup)
+# This ensures the 'wikis' variable is available when PHP role runs.
+# The demo wiki is created earlier if no wikis exist in configuration.
+# See site.yml "Ensure demo wiki exists if no wikis configured" play.
 
 #
 # VERIFY WIKIS
 #
-- name: Get individual wikis dirs from localhost
-  find:
-    paths: "{{ m_local_public }}/wikis/"
-    file_type: directory
-  register: wikis_dirs
-  delegate_to: localhost
-  run_once: true
+# Note: Wiki list and primary_wiki_id are now set by set-vars role
+# from declarative configuration in defaults.yml or environment config
 
-- name: Set fact - list of wikis
-  set_fact:
-    list_of_wikis: "{{ wikis_dirs.files | map(attribute='path') | map('basename') | list }}"
-
-# Sort list of wikis so primary wiki is first. Need to have primary wiki's
-# `user` table in place before other wikis are imported, otherwise will get
-# errors when running update.php and such
-- name: Set fact - list of wikis ordered with primary wiki first (if primary_wiki_id set)
-  set_fact:
-    list_of_wikis: "['{{ primary_wiki_id }}'] + {{ list_of_wikis | difference([primary_wiki_id]) }}"
-  when: primary_wiki_id is defined
-
-- name: Check list of wikis
+- name: Check list of wikis (from declarative configuration)
   ansible.builtin.debug:
     var: list_of_wikis
   debugger: on_failed
@@ -528,12 +405,14 @@
     msg: "{{ item }}"
   loop: "{{ list_of_wikis|flatten(levels=1) }}"
 
-# create symlink to core for short urls
-# tag it latest, so that the symlink gets created whenever core is downloaded
+# Create symlink to core for short urls
+# Tag it latest, so that the symlink gets created whenever core is downloaded
+# This essential task is duplicated in the create-wiki-wrapper role for individual
+# wiki creation outside of full deploys.
 - name: Create symlink to core, to enable short urls
   file:
-    src: "{{ m_mediawiki }}"
-    dest: "{{ m_htdocs }}/{{ item }}"
+    src: "{{ m_mediawiki_install_path }}"
+    dest: "{{ m_web_dir }}/{{ item }}"
     state: link
   with_items:
     - "{{ list_of_wikis }}"
@@ -561,7 +440,7 @@
 - name: Ensure data rebuilding scripts in place on app servers
   template:
     src: "{{ item }}.j2"
-    dest: "{{ m_install }}/.deploy-meza/{{ item }}"
+    dest: "{{ m_install_dir }}/.deploy-meza/{{ item }}"
     owner: meza-ansible
     group: "{{ group_wheel }}"
     mode: '0755'
@@ -573,7 +452,7 @@
 
 - name: Ensure data rebuilding logs directories exist
   file:
-    path: "{{ m_logs }}/{{ item }}"
+    path: "{{ m_data_logs_dir }}/{{ item }}"
     owner: "{{ m_logs_owner }}"
     group: "{{ group_apache }}"
     mode: "{{ m_logs_mode }}"
@@ -611,7 +490,7 @@
 # Wikis are totally built at this point, but SMW and search need rebuilding
 # FIXME #811: Will this work when controller is not an app server?
 - name: "(Re-)build search index for {{ list_of_wikis | join(', ') }}"
-  shell: 'bash {{ m_deploy | quote }}/elastic-rebuild-all.sh "{{ list_of_wikis | join('' '') }}"'
+  shell: 'bash {{ m_config_deploy_dir | quote }}/elastic-rebuild-all.sh "{{ list_of_wikis | join('' '') }}"'
   when: (docker_skip_tasks is not defined or not docker_skip_tasks) and (list_of_wikis|length > 0)
   # FIXME: REMOVE? and (not es_do_upgrade)
   run_once: true
@@ -626,9 +505,10 @@
     # Also note: the shell module 'creates' parameter means that the step will NOT be run if the (log) file already exists!
     # @See https://github.com/freephile/meza/issues/80
 - name: "(Re-)build SemanticMediaWiki data for: {{ list_of_wikis | join(', ') }}"
-  shell: 'bash {{ m_deploy | quote }}/smw-rebuild-all.sh "{{ list_of_wikis | join('' '') }}" > {{ m_logs }}/smw-rebuilddata/smw-rebuild-all.log'
+  # yamllint disable-line rule:line-length
+  shell: 'bash {{ m_config_deploy_dir | quote }}/smw-rebuild-all.sh "{{ list_of_wikis | join('' '') }}" > {{ m_data_logs_dir }}/smw-rebuilddata/smw-rebuild-all.log'
   args:
-    chdir: "{{ m_logs }}/smw-rebuilddata/"
+    chdir: "{{ m_data_logs_dir }}/smw-rebuilddata/"
     creates: smw-rebuild-all.log
   when: (docker_skip_tasks is not defined or not docker_skip_tasks) and (list_of_wikis|length > 0)
   run_once: true

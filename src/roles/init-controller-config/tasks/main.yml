@@ -18,10 +18,10 @@
 # }
 
 # [1] This should only be run the first time (on the first app server) since on
-# subsequent passes the controller is gauranteed to have a local config.
+# subsequent passes the controller is guaranteed to have a local config.
 - name: Does controller have local config
-  stat:
-    path: "{{ m_local_public }}"
+  ansible.builtin.stat:
+    path: "{{ m_conf_public_dir }}"
   register: controller_local_config
 
 # If a git repo is defined use that for config
@@ -30,54 +30,62 @@
   become_user: "meza-ansible"
   # Ref #1149 for TMPDIR environment var
   environment:
-    TMPDIR: "{{ m_tmp }}"
-  git:
+    TMPDIR: "{{ m_data_tmp_dir }}"
+  ansible.builtin.git:
     repo: "{{ local_config_repo.repo }}"
-    dest: "{{ m_local_public }}"
+    dest: "{{ m_conf_public_dir }}"
     version: "{{ local_config_repo.version | default('master') }}"
     force: "{{ local_config_repo.force | default(false) | bool }}"
-    umask: "0002"
+    umask: "{{ m_umask }}"
   when:
     not controller_local_config.stat.exists
     and local_config_repo.repo is defined
 
 # After all that, now check if controller has a local config
 # (not sure if I should reuse controller_local_config here)
+# @TODO: refactor. The registered variable is never used. The comment indicates
+# some other code should be used. The whole thing is messy.
+# Also, the role name should be refactored because it runs on every play and
+# every server, not just the controller.
+# This role might be eliminated entirely as part of a larger refactor.
+# GetMeza does too much. Permisions and Bootstrapping must be separate roles. Apache needs to be installed EARLY,
+# and separate from 'mediawiki-app' and 'php'. ansible_user membership in 'group_apache' should be handled when apache is installed, not here.
 - name: Does controller have local config
-  stat:
-    path: "{{ m_local_public }}"
+  ansible.builtin.stat:
+    path: "{{ m_conf_public_dir }}"
   register: recheck_controller
 
-# At this point, whether a m_local directory exists on the controller or not,
-# ensure the directory exists and is configured properly
-- name: Ensure m_local_public configured on controller
-  file:
-    path: "{{ m_local_public }}"
+# Apache guaranteed to exist due to bootstrap sequencing (Issue #287)
+- name: Verify Apache group exists
+  ansible.builtin.command: getent group {{ group_apache }}
+  register: apache_group_check
+  changed_when: false
+  check_mode: false
+  failed_when: apache_group_check.rc != 0
+
+# ensure the m_local directory exists on the controller and is configured properly
+- name: Ensure m_conf_public_dir configured on controller
+  ansible.builtin.file:
+    path: "{{ m_conf_public_dir }}"
     state: directory
     owner: "{{ m_config_public_owner }}"
-    group: "{{ m_config_public_group }}"
+    group: "{{ group_apache }}"
     mode: "{{ m_config_public_mode }}"
-    recurse: true
   tags:
     - file-perms
 
 
-# Ensure that the 'wikis' directory exists within m_local_public; owned by 
-# apache since .smw.json needs to be writable by apache for the SMW Admin
-# Special page interface; but also group-owned by apache so that meza-ansible
-# (which is in group apache) can write to it during maintenance tasks.
-- name: "Ensure m_local_public/wikis exists"
-  file:
-    path: "{{ m_local_public }}/wikis"
+# Ensure that the 'wikis' directory exists within m_conf_public_dir
+# Note: ownership will be set later after apache user is created
+- name: "Ensure m_conf_public_dir/wikis exists"
+  ansible.builtin.file:
+    path: "{{ m_conf_public_dir }}/wikis"
     state: directory
-    owner: "{{ user_apache }}"
-    group: "{{ group_apache }}"
     mode: "{{ m_config_public_mode }}"
-    recurse: true
 
-- name: Ensure pre/post/saml settings directories exists in config
-  file:
-    path: "{{ m_local_public }}/{{ item }}"
+- name: Ensure pre/post settings directories exists in config
+  ansible.builtin.file:
+    path: "{{ m_conf_public_dir }}/{{ item }}"
     state: directory
     owner: "{{ m_config_public_owner }}"
     group: "{{ m_config_public_group }}"
@@ -85,13 +93,11 @@
   with_items:
     - preLocalSettings.d
     - postLocalSettings.d
-    - samlAuthorizations.d
-
 
 - name: "Ensure base files present, do NOT overwrite"
-  template:
+  ansible.builtin.template:
     src: "templates/{{ item }}.j2"
-    dest: "{{ m_local_public }}/{{ item }}"
+    dest: "{{ m_conf_public_dir }}/{{ item }}"
     owner: "{{ m_config_public_owner }}"
     group: "{{ m_config_public_group }}"
     mode: "{{ m_config_public_mode }}"
@@ -101,18 +107,19 @@
     - MezaLocalSkins.yml
     - public.yml
 
-- name: "Ensure {{ m_meza }} properly owned"
-  file:
-    path: "{{ m_meza }}"
-    owner: "{{ ansible_user | default('meza-ansible') }}"
-    group: "{{ m_group }}"
-    state: directory
-    recurse: true
-  tags:
-    - file-perms
+# This fails on Vagrant, and should not be needed at all outside getmeza.sh See Issue #72
+    # - name: "Ensure meza directory properly owned: {{ m_app_dir }}"
+#   ansible.builtin.file:
+#     path: "{{ m_app_dir }}"
+#     owner: "meza-ansible"
+#     group: "{{ m_group }}"
+#     state: directory
+#     recurse: true
+#   tags:
+#     - file-perms
 
-- name: "Ensure {{ m_local_secret }} directories properly owned/moded"
-  file:
+- name: "Ensure secret directories properly owned/moded: {{ m_conf_secret_dir }}"
+  ansible.builtin.file:
     path: "{{ item }}"
     owner: "{{ m_config_secret_owner }}"
     group: "{{ m_config_secret_group }}"
@@ -121,11 +128,11 @@
   tags:
     - file-perms
   with_items:
-    - "{{ m_local_secret }}"
-    - "{{ m_local_secret }}/{{ env }}"
+    - "{{ m_conf_secret_dir }}"
+    - "{{ m_conf_secret_dir }}/{{ env }}"
 
-- name: "Ensure {{ m_local_secret }} files properly owned/moded"
-  file:
+- name: "Ensure secret files properly owned/moded: {{ m_conf_secret_dir }}"
+  ansible.builtin.file:
     path: "{{ item }}"
     owner: "{{ m_config_secret_owner }}"
     group: "{{ m_config_secret_group }}"
@@ -134,5 +141,5 @@
   tags:
     - file-perms
   with_items:
-    - "{{ m_local_secret }}/{{ env }}/secret.yml"
-    - "{{ m_local_secret }}/{{ env }}/hosts"
+    - "{{ m_conf_secret_dir }}/{{ env }}/secret.yml"
+    - "{{ m_conf_secret_dir }}/{{ env }}/hosts"

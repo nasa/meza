@@ -1,3 +1,22 @@
+commit 12326de592da6038170b45ab5ff86357382b44b6
+Merge: d6b9b709 be04d2eb
+Author: Rich Evans <86021670+ndc-rkevans@users.noreply.github.com>
+Date:   Thu Dec 3 14:11:21 2026 -0500
+
+    Merge pull request #79 from revansx/main
+    
+    Pull updates from freephile and revansx main branch forks
+
+commit be04d2ebae634fbb5e0f56fa98c03d0db030f532
+Author: GitHub Action <action@github.com>
+Date:   Thu Dec 3 11:44:03 2026 +0000
+
+    Auto-update CHANGELOG and release notes
+    
+    - Updated CHANGELOG with latest commits
+    - Generated RELEASE_NOTES-HEAD.md
+    - Automated by GitHub Actions
+
 commit 4e281176b1fbf6d110a00f68806e11c6929c9a5f
 Author: Rich Evans <revansx@gmail.com>
 Date:   Thu Dec 3 11:31:23 2026 +0000

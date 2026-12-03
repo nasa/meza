@@ -7,6 +7,7 @@ Enterprise application platform. It handles deployment, backup, maintenance,
 and configuration tasks for MediaWiki environments.
 """
 
+import codecs
 import datetime
 import errno
 import getopt
@@ -19,6 +20,7 @@ import os
 import pwd
 import random
 import select
+import shlex
 import shutil
 import signal
 import string
@@ -1462,15 +1464,19 @@ def meza_command_create(argv):
                 # Generate a secure random password meeting MediaWiki requirements
                 import secrets
                 import string
-                # Ensure password has all required character types
-                chars = string.ascii_letters + string.digits + "!@#$%^&*()_+-=[]{}|;:,.<>?"
+                # Ensure password has all required character types.
+                # Specials are the validator's set (verify-wiki
+                # ensure-admin-password.yml) minus `$`, which is easy to
+                # mangle when the password is reused in a shell.
+                specials = "!@#%^&*()_+-=[]{}|;:,.<>?"
+                chars = string.ascii_letters + string.digits + specials
                 admin_password = ''.join(secrets.choice(chars) for _ in range(16))
                 # Ensure it contains at least one of each required type
                 admin_password = (
                     secrets.choice(string.ascii_uppercase) +
                     secrets.choice(string.ascii_lowercase) +
                     secrets.choice(string.digits) +
-                    secrets.choice("!@#$%^&*()_+-=[]{}|;:,.<>?") +
+                    secrets.choice(specials) +
                     admin_password[4:]
                 )
                 print(f"Generated secure admin password: {admin_password}")
@@ -1498,7 +1504,8 @@ def meza_command_create(argv):
         if not os.path.isdir(log_dir):
             os.makedirs(log_dir)
 
-        rc = meza_shell_exec(shell_cmd, True, log_file)
+        rc = meza_shell_exec(shell_cmd, True, log_file,
+                             interactive=(sub_command == "wiki"))
 
         # Write completion log
         end = get_datetime_string()
@@ -1587,7 +1594,8 @@ def meza_command_delete(argv):
     else:
         shell_cmd = playbook_cmd(playbook, env)
 
-    rc = meza_shell_exec(shell_cmd)
+    rc = meza_shell_exec(shell_cmd,
+                         interactive=(sub_command in ("wiki", "elasticsearch")))
     meza_shell_exec_exit(rc)
 
 
@@ -2042,13 +2050,59 @@ def playbook_cmd(playbook, env=False, more_extra_vars=False):
 
     if len(extra_vars) > 0:
         command = command + \
-            ["--extra-vars",
-                f"'{json.dumps(extra_vars)}'".replace('"', '\\"')]
+            ["--extra-vars", json.dumps(extra_vars)]
 
     return command
 
 
-def meza_shell_exec(shell_cmd, print_command=True, log_file=False):
+def _stream_raw_output(proc, log=None):
+    """
+    Copy a child process's output to the terminal (and log) as it arrives.
+
+    Unlike line-based reading, partial lines are shown immediately, so
+    interactive prompts that do not end in a newline are visible before the
+    user has to answer them.
+
+    Args:
+        proc (subprocess.Popen): Process whose stdout is a pipe.
+        log (file, optional): Open text file to copy the output to.
+    """
+    fd = proc.stdout.fileno()
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+
+    def emit(chunk):
+        text = decoder.decode(chunk)
+        if text:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            if log is not None:
+                log.write(text)
+
+    while True:
+        ready, _, _ = select.select([fd], [], [], 0.2)
+        if ready:
+            chunk = os.read(fd, 4096)
+            if chunk:
+                emit(chunk)
+                continue
+            # EOF on the pipe; avoid a busy loop while the process exits.
+            time.sleep(0.05)
+        if proc.poll() is not None:
+            # Drain anything still buffered in the pipe, then stop.
+            while True:
+                ready, _, _ = select.select([fd], [], [], 0)
+                if not ready:
+                    break
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                emit(chunk)
+            emit(b'')
+            break
+
+
+def meza_shell_exec(shell_cmd, print_command=True, log_file=False,
+                    interactive=False):
     """
     Executes a shell command and returns the return code.
 
@@ -2058,6 +2112,12 @@ def meza_shell_exec(shell_cmd, print_command=True, log_file=False):
             Defaults to True.
         log_file (str, optional): The path to the log file to write the command output to.
             Defaults to False.
+        interactive (bool, optional): Let the command read from the user's
+            terminal, e.g. for Ansible `vars_prompt`. Output is passed through
+            as it arrives (not line by line) so prompts without a trailing
+            newline are visible. Defaults to False: stdin is /dev/null so an
+            unexpected prompt (e.g. a git password) fails fast instead of
+            hanging a deploy.
 
     Returns:
         int: The return code of the executed shell command.
@@ -2077,7 +2137,12 @@ def meza_shell_exec(shell_cmd, print_command=True, log_file=False):
     #
     firstargs = ' '.join(shell_cmd[0:3])
     if firstargs == "sudo -u meza-ansible":
-        cmd = f"su meza-ansible -c \"{' '.join(shell_cmd[3:])}\""
+        # Quote each argument for the inner shell, then quote the whole
+        # command for `su -c`, so values (passwords, wiki names, JSON
+        # extra-vars) reach the command exactly as given, with no `$`,
+        # backtick or quote expansion. (shlex.join needs Python 3.8+.)
+        inner = ' '.join(shlex.quote(str(arg)) for arg in shell_cmd[3:])
+        cmd = "su meza-ansible -c " + shlex.quote(inner)
     else:
         cmd = ' '.join(shell_cmd)
 
@@ -2092,14 +2157,16 @@ def meza_shell_exec(shell_cmd, print_command=True, log_file=False):
         proc = subprocess.Popen(
             cmd,
             shell=True,
-            stdin=subprocess.DEVNULL,
+            stdin=None if interactive else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             universal_newlines=True,
             bufsize=1,
         )
 
-        if proc.stdout is not None:
+        if interactive and proc.stdout is not None:
+            _stream_raw_output(proc, log)
+        elif proc.stdout is not None:
             # Read incrementally while process is alive. Do not block on EOF,
             # because child helpers can keep stdout open and cause a false hang.
             while True:

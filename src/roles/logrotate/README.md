@@ -204,10 +204,10 @@ sudo tail -f /var/lib/logrotate/logrotate.status
 
 The logrotate role has two tags:
 - **`logrotate`** - specific to this role
-- **`logs`** - broader category including meza-log role
+- **`logs`** - broader log-related category
 
 ```bash
-# Run both log-related roles
+# Run log-related roles
 meza deploy <env> --tags logs -vvv
 
 # Run only logrotate

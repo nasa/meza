@@ -4,21 +4,15 @@ Manages web-accessible content in Apache's document root for Meza deployments.
 
 ## Overview
 
-This role runs on **app servers** during every `meza deploy` and synchronizes
-monitoring tools and core web server configuration
-files to `/opt/htdocs/`. Unlike `configure-wiki` (which creates configuration
+This role runs on **app servers** during every `meza deploy` and generates
+core web server configuration files to `/opt/htdocs/`. Unlike `configure-wiki` (which creates configuration
 directory and file scaffolding on localhost), this role deploys runtime web
 content to web application servers.
 
 ## What It Does
 
 ### Always Deployed
-1. **ServerPerformance monitoring dashboard** (`/opt/htdocs/ServerPerformance/`)
-   - PHP-based system performance monitoring UI
-   - Accessible at `https://your-server/ServerPerformance/`
-   - Synced from `files/ServerPerformance/` using rsync
-
-2. **Core web server files** (generated from templates)
+1. **Core web server files** (generated from templates)
    - `.htaccess` - Apache access controls and URL rewrites
    - `index.php` - Landing page with wiki links
    - `robots.txt` - Search engine crawler directives
@@ -26,6 +20,9 @@ content to web application servers.
 ### Removed on Every Deploy
 - **BackupDownload interface** (`/opt/htdocs/BackupDownload/`) has been retired.
   The role deletes the directory from servers that still have it.
+- **ServerPerformance dashboard** (`/opt/htdocs/ServerPerformance/`) has been
+  retired in favor of NetData (`m_install_netdata`). The role deletes the
+  directory from servers that still have it.
 
 ## What It Does NOT Do
 
@@ -139,16 +136,12 @@ Both roles have **good separation of concerns**:
     mode: '0755'
 ```
 
-### Modify ServerPerformance UI
-Files are synced from `files/ServerPerformance/` - edit those source files and
-redeploy. Changes are overwritten on each deploy (no manual server edits).
-
 ## Troubleshooting
 
-### ServerPerformance not accessible
+### Web root files not served
 ```bash
 # Check file permissions
-ls -la /opt/htdocs/ServerPerformance/
+ls -la /opt/htdocs/
 
 # Check Apache configuration
 httpd -t

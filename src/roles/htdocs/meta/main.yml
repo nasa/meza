@@ -5,12 +5,11 @@ galaxy_info:
   description: |
     Manages web-accessible content in Apache document root (/opt/htdocs/).
 
-    This role syncs monitoring dashboards (ServerPerformance) and generates core
-    web server files (.htaccess, index.php, robots.txt) from templates. Runs on
+    This role generates core web server files (.htaccess, index.php, robots.txt) from templates. Runs on
     app servers during every deployment.
 
     Key responsibilities:
-    - ServerPerformance monitoring UI (always deployed)
+    - Removal of retired web interfaces (BackupDownload, ServerPerformance)
     - Web server configuration files (htaccess, robots.txt)
     - Landing page (index.php)
 
@@ -30,7 +29,6 @@ galaxy_info:
   galaxy_tags:
     - apache
     - web
-    - monitoring
 
 dependencies:
   - role: set-vars

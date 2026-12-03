@@ -20,6 +20,16 @@
     group: "{{ group_wheel }}"
     mode: '0755'
 
+# The server-performance and disk-space-usage monitors (formerly the meza-log
+# role) have been retired. Remove their scripts from servers that had them.
+- name: Ensure retired server monitoring scripts are removed
+  ansible.builtin.file:
+    path: "{{ m_config_deploy_dir }}/{{ item }}"
+    state: absent
+  with_items:
+    - server-performance.sh
+    - disk-space-usage.sh
+
 - name: Ensure runAllJobs.php in place
   template:
     src: runAllJobs.php.j2

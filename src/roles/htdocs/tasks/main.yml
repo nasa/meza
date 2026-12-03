@@ -10,11 +10,10 @@
 #   App servers (not localhost) during every deployment
 #
 # Key Responsibilities:
-#   - Sync ServerPerformance monitoring dashboard (always)
+#   - Remove retired web interfaces (BackupDownload, ServerPerformance)
 #   - Generate web server files (.htaccess, index.php, robots.txt)
 #
 # File Distribution:
-#   - files/ServerPerformance/ → /opt/htdocs/ServerPerformance/ (rsync)
 #   - templates/*.j2 → /opt/htdocs/*.{php,html,txt,htaccess} (templated)
 #
 # Compare with configure-wiki:
@@ -22,18 +21,12 @@
 #   - configure-wiki: Creates configuration scaffolding on create-wiki (localhost)
 # ============================================================================
 
-# @TODO: remove ServerPerformance (deprecated since NetData is available)
-
-# Take ServerPerformance from controller, put in app server htdocs
-- name: Ensure ServerPerformance configured
-  ansible.posix.synchronize:
-    src: "files/ServerPerformance/"
-    dest: "{{ m_web_dir }}/ServerPerformance"
-    recursive: true
-    delete: true
-    rsync_opts:
-      - "--no-motd"
-      - "--exclude=.git"
+# The ServerPerformance dashboard has been retired (use NetData via
+# m_install_netdata instead). Remove it from servers that had it deployed.
+- name: Ensure retired ServerPerformance dashboard is removed
+  ansible.builtin.file:
+    path: "{{ m_web_dir }}/ServerPerformance"
+    state: absent
 
 # The BackupDownload interface has been retired. Remove it from servers that
 # had it enabled.
